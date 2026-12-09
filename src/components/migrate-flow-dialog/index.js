@@ -21,7 +21,6 @@ import {
 import { AppContext } from '../../contexts';
 import { useFlowMigrate } from '../../hooks';
 import {
-  getCrossAccountKpis,
   getMigrationErrorType,
   getUnsupportedKpis,
   MIGRATION_ERROR_TYPES,
@@ -87,19 +86,10 @@ const MigrateFlowDialog = ({
       user,
     });
   const cancelledRef = useRef(false);
-  const unsupportedKpis = useMemo(
+  // KPIs whose queries can't be represented in the new Pathpoint yet
+  const nonTransferableKpis = useMemo(
     () => getUnsupportedKpis(flowDoc || {}),
     [flowDoc]
-  );
-  const crossAccountKpis = useMemo(
-    () => getCrossAccountKpis(flowDoc || {}, selectedAccountId),
-    [flowDoc, selectedAccountId]
-  );
-  // both event-data and cross-account KPIs can't transfer yet, so we surface
-  // them together in a single warning (deduped in case a KPI hits both)
-  const nonTransferableKpis = useMemo(
-    () => [...new Set([...unsupportedKpis, ...crossAccountKpis])],
-    [unsupportedKpis, crossAccountKpis]
   );
   const errorMessage = useMemo(
     () =>
@@ -313,7 +303,7 @@ const MigrateFlowDialog = ({
                 } won't transfer`}
                 description={
                   nonTransferableKpis.length === 1 ? (
-                    `This KPI won't transfer: ${nonTransferableKpis[0]}. We're working on a way to transfer KPIs that query from multiple accounts.`
+                    `This KPI won't transfer: ${nonTransferableKpis[0]}. We're working on a way to transfer KPIs that use more complex queries.`
                   ) : (
                     <>
                       These KPIs won&apos;t transfer right now:
@@ -322,8 +312,8 @@ const MigrateFlowDialog = ({
                           <li key={name}>{name}</li>
                         ))}
                       </ul>
-                      We&apos;re working on a way to transfer KPIs that query
-                      from multiple accounts.
+                      We&apos;re working on a way to transfer KPIs that use more
+                      complex queries.
                     </>
                   )
                 }

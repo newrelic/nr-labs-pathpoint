@@ -154,36 +154,19 @@ export const getUnsupportedKpis = (doc = {}) => {
 };
 
 // the account a KPI queries: this app stores it as accountIds[], the new
-// Pathpoint format uses a single accountId
-const kpiAccountId = (kpi = {}) =>
-  Number(kpi.accountId ?? kpi.accountIds?.[0] ?? 0);
+// Pathpoint format uses a single accountId. KPIs can query a different account
+// than the flow lives in, so each keeps its own; one with no resolvable account
+// falls back to the account the flow is being migrated to.
+const kpiAccountId = (kpi = {}, fallbackAccountId) =>
+  Number(kpi.accountId ?? kpi.accountIds?.[0] ?? fallbackAccountId ?? 0);
 
-// true when a KPI is pinned to a specific account other than the one the flow
-// is being migrated to - cross-account KPIs aren't supported in the new
-// Pathpoint yet, so they can't transfer. A KPI with no resolvable account
-// (0/undefined) isn't treated as cross-account since we can't tell.
-const isCrossAccountKpi = (kpi = {}, targetAccountId) => {
-  const acctId = kpiAccountId(kpi);
-  const target = Number(targetAccountId);
-  return Boolean(acctId) && Boolean(target) && acctId !== target;
-};
-
-// names of the KPIs that live in a different account than the migration target
-// and so won't transfer
-export const getCrossAccountKpis = (doc = {}, targetAccountId) => {
-  const data = doc.input ?? doc;
-  return (data.kpis ?? [])
-    .filter((kpi) => isCrossAccountKpi(kpi, targetAccountId))
-    .map((kpi) => kpi.name ?? 'KPI');
-};
-
-const transformKpi = (kpi = {}) => {
+const transformKpi = (kpi = {}, fallbackAccountId) => {
   // already in new PathPoint format
   if (kpi.query?.select?.aggregationType) {
     return {
       name: kpi.name ?? 'KPI',
       category: kpi.category ?? '',
-      accountId: kpiAccountId(kpi),
+      accountId: kpiAccountId(kpi, fallbackAccountId),
       description: kpi.description ?? '',
       query: kpi.query,
     };
@@ -192,7 +175,7 @@ const transformKpi = (kpi = {}) => {
   return {
     name: kpi.name ?? 'KPI',
     category: kpi.category ?? '',
-    accountId: kpiAccountId(kpi),
+    accountId: kpiAccountId(kpi, fallbackAccountId),
     description: kpi.description ?? '',
     query: parseNrqlToQuery(kpi.nrqlQuery ?? ''),
   };
@@ -301,10 +284,7 @@ export const transformForExport = (doc = {}, targetAccountId) => {
   return {
     name: data.name,
     refreshInterval: toRefreshIntervalEnum(data.refreshInterval),
-    // cross-account KPIs can't transfer, so keep them out of the migration
-    kpis: (data.kpis ?? [])
-      .filter((kpi) => !isCrossAccountKpi(kpi, targetAccountId))
-      .map(transformKpi),
+    kpis: (data.kpis ?? []).map((kpi) => transformKpi(kpi, targetAccountId)),
     stages: (data.stages ?? []).map(transformStage),
   };
 };
@@ -490,7 +470,7 @@ const buildStageBody = (stage = {}) => {
   }
 
   (stage.stageKpis ?? [])
-    .map(transformKpi)
+    .map((kpi) => transformKpi(kpi))
     .forEach((kpi) =>
       blocks.push(['stage_kpis {', ...indent(buildKpiBody(kpi)), '}'])
     );
