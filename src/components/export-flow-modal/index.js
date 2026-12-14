@@ -19,7 +19,7 @@ import {
 import CodeViewer from '../code-viewer';
 import Modal from '../modal';
 import { useFlowMigrate } from '../../hooks';
-import { getCrossAccountKpis, getUnsupportedKpis } from '../../utils';
+import { getUnsupportedKpis } from '../../utils';
 import { UI_CONTENT } from '../../constants';
 
 const VIEWS = {
@@ -54,13 +54,11 @@ const ExportFlowModal = ({ flowDoc, accountId, hidden = true, onClose }) => {
 
   const flowName = flowDoc?.name || 'this flow';
 
-  // KPIs that can't be recreated in the new Pathpoint yet (metric/event-data
-  // queries or cross-account) - deduped in case a KPI hits both checks
-  const nonTransferableKpis = useMemo(() => {
-    const unsupported = getUnsupportedKpis(flowDoc || {});
-    const crossAccount = getCrossAccountKpis(flowDoc || {}, accountId);
-    return [...new Set([...unsupported, ...crossAccount])];
-  }, [flowDoc, accountId]);
+  // KPIs whose queries can't be recreated in the new Pathpoint yet
+  const nonTransferableKpis = useMemo(
+    () => getUnsupportedKpis(flowDoc || {}),
+    [flowDoc]
+  );
 
   const VIEW_CONFIG = {
     [VIEWS.JSON]: {
@@ -183,7 +181,7 @@ const ExportFlowModal = ({ flowDoc, accountId, hidden = true, onClose }) => {
                   </div>
                   <BlockText className="export-kpi-description">
                     {nonTransferableKpis.length === 1 ? (
-                      `This KPI won't transfer: ${nonTransferableKpis[0]}. We're working on a way to transfer KPIs that use metric data or query from multiple accounts.`
+                      `This KPI won't transfer: ${nonTransferableKpis[0]}. We're working on a way to transfer KPIs that use more complex queries.`
                     ) : (
                       <>
                         These KPIs won&apos;t transfer right now:
@@ -193,7 +191,7 @@ const ExportFlowModal = ({ flowDoc, accountId, hidden = true, onClose }) => {
                           ))}
                         </ul>
                         We&apos;re working on a way to transfer KPIs that use
-                        metric data or query from multiple accounts.
+                        more complex queries.
                       </>
                     )}
                   </BlockText>

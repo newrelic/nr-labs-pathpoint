@@ -47,16 +47,53 @@ const AGGREGATION_MAP = {
   latest: 'LATEST',
 };
 
+const NRQL_CLAUSE_REGEX =
+  /\b(SELECT|FROM|WHERE|FACET|SINCE|UNTIL|LIMIT|OFFSET|TIMESERIES|COMPARE\s+WITH|ORDER\s+BY|SLIDE\s+BY|EXTRAPOLATE|WITH)\b/gi;
+
+// blank out string literals and anything inside parentheses (keeping the
+// length the same) so clause keywords only match at the top level of the query
+const maskNrql = (nrql = '') => {
+  let depth = 0;
+  let inString = false;
+  return [...nrql]
+    .map((ch) => {
+      if (inString) {
+        if (ch === "'") inString = false;
+        return ' ';
+      }
+      if (ch === "'") {
+        inString = true;
+        return ' ';
+      }
+      if (ch === '(') depth += 1;
+      if (ch === ')') {
+        depth = Math.max(0, depth - 1);
+        return ' ';
+      }
+      return depth ? ' ' : ch;
+    })
+    .join('');
+};
+
+// NRQL clauses can come in any order (e.g. `FROM Metric SELECT ...`), so find
+// a clause by position and return its text up to the next clause
+const getNrqlClause = (nrql = '', clause) => {
+  const matches = [...maskNrql(nrql).matchAll(NRQL_CLAUSE_REGEX)];
+  const idx = matches.findIndex((m) => m[1].toUpperCase() === clause);
+  if (idx < 0) return undefined;
+  const start = matches[idx].index + matches[idx][0].length;
+  const end = matches[idx + 1]?.index ?? nrql.length;
+  return nrql.slice(start, end).trim();
+};
+
 const parseNrqlToQuery = (nrql = '') => {
-  const fromMatch = nrql.match(/\bFROM\s+(\w+)/i);
-  const from = fromMatch?.[1] ?? 'Transaction';
+  const from = getNrqlClause(nrql, 'FROM')?.match(/^\w+/)?.[0] ?? 'Transaction';
 
-  const whereMatch = nrql.match(
-    /\bWHERE\s+(.*?)(?:\bSINCE\b|\bUNTIL\b|\bLIMIT\b|\bFACET\b|\bTIMESERIES\b|$)/i
+  const where = getNrqlClause(nrql, 'WHERE') || undefined;
+
+  const selectMatch = getNrqlClause(nrql, 'SELECT')?.match(
+    /^(\w+)\s*\(\s*([^)]*)\s*\)/
   );
-  const where = whereMatch?.[1]?.trim() || undefined;
-
-  const selectMatch = nrql.match(/\bSELECT\s+(\w+)\s*\(\s*([^)]*)\s*\)/i);
   if (!selectMatch) {
     return {
       select: { aggregationType: 'COUNT' },
@@ -90,14 +127,11 @@ const isKpiSupported = (kpi = {}) => {
   if (/\bFROM\s*\(/i.test(nrql)) return false;
   if ((nrql.match(/\bSELECT\b/gi) || []).length > 1) return false;
 
-  // metric queries don't map to the new event-based aggregation model
-  if (/\bFROM\s+Metric\b/i.test(nrql)) return false;
-
   // FACET has no equivalent in the metric-based query model
   if (/\bFACET\b/i.test(nrql)) return false;
 
-  // isolate the projection between SELECT and FROM
-  const projection = nrql.match(/\bSELECT\s+(.+?)\s+\bFROM\b/i)?.[1]?.trim();
+  // isolate the projection (the SELECT clause, wherever it appears)
+  const projection = getNrqlClause(nrql, 'SELECT');
   if (!projection) return false;
 
   // compound / multiple aggregations (e.g. `count(*), average(duration)`)
@@ -120,36 +154,19 @@ export const getUnsupportedKpis = (doc = {}) => {
 };
 
 // the account a KPI queries: this app stores it as accountIds[], the new
-// Pathpoint format uses a single accountId
-const kpiAccountId = (kpi = {}) =>
-  Number(kpi.accountId ?? kpi.accountIds?.[0] ?? 0);
+// Pathpoint format uses a single accountId. KPIs can query a different account
+// than the flow lives in, so each keeps its own; one with no resolvable account
+// falls back to the account the flow is being migrated to.
+const kpiAccountId = (kpi = {}, fallbackAccountId) =>
+  Number(kpi.accountId ?? kpi.accountIds?.[0] ?? fallbackAccountId ?? 0);
 
-// true when a KPI is pinned to a specific account other than the one the flow
-// is being migrated to - cross-account KPIs aren't supported in the new
-// Pathpoint yet, so they can't transfer. A KPI with no resolvable account
-// (0/undefined) isn't treated as cross-account since we can't tell.
-const isCrossAccountKpi = (kpi = {}, targetAccountId) => {
-  const acctId = kpiAccountId(kpi);
-  const target = Number(targetAccountId);
-  return Boolean(acctId) && Boolean(target) && acctId !== target;
-};
-
-// names of the KPIs that live in a different account than the migration target
-// and so won't transfer
-export const getCrossAccountKpis = (doc = {}, targetAccountId) => {
-  const data = doc.input ?? doc;
-  return (data.kpis ?? [])
-    .filter((kpi) => isCrossAccountKpi(kpi, targetAccountId))
-    .map((kpi) => kpi.name ?? 'KPI');
-};
-
-const transformKpi = (kpi = {}) => {
+const transformKpi = (kpi = {}, fallbackAccountId) => {
   // already in new PathPoint format
   if (kpi.query?.select?.aggregationType) {
     return {
       name: kpi.name ?? 'KPI',
       category: kpi.category ?? '',
-      accountId: kpiAccountId(kpi),
+      accountId: kpiAccountId(kpi, fallbackAccountId),
       description: kpi.description ?? '',
       query: kpi.query,
     };
@@ -158,7 +175,7 @@ const transformKpi = (kpi = {}) => {
   return {
     name: kpi.name ?? 'KPI',
     category: kpi.category ?? '',
-    accountId: kpiAccountId(kpi),
+    accountId: kpiAccountId(kpi, fallbackAccountId),
     description: kpi.description ?? '',
     query: parseNrqlToQuery(kpi.nrqlQuery ?? ''),
   };
@@ -267,10 +284,7 @@ export const transformForExport = (doc = {}, targetAccountId) => {
   return {
     name: data.name,
     refreshInterval: toRefreshIntervalEnum(data.refreshInterval),
-    // cross-account KPIs can't transfer, so keep them out of the migration
-    kpis: (data.kpis ?? [])
-      .filter((kpi) => !isCrossAccountKpi(kpi, targetAccountId))
-      .map(transformKpi),
+    kpis: (data.kpis ?? []).map((kpi) => transformKpi(kpi, targetAccountId)),
     stages: (data.stages ?? []).map(transformStage),
   };
 };
@@ -456,7 +470,7 @@ const buildStageBody = (stage = {}) => {
   }
 
   (stage.stageKpis ?? [])
-    .map(transformKpi)
+    .map((kpi) => transformKpi(kpi))
     .forEach((kpi) =>
       blocks.push(['stage_kpis {', ...indent(buildKpiBody(kpi)), '}'])
     );
