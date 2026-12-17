@@ -1,3 +1,11 @@
+## [2.7.3](https://github.com/newrelic/nr-labs-pathpoint/compare/v2.7.2...v2.7.3) (2026-12-17)
+
+
+### Bug Fixes
+
+* allow cross-account KPIs to transfer when migrating ([58f4172](https://github.com/newrelic/nr-labs-pathpoint/commit/58f41722a0d934249c671cf64259ce8c564065c0))
+* allow Metric KPIs to transfer when migrating ([573fa37](https://github.com/newrelic/nr-labs-pathpoint/commit/573fa37c3cf58a5cc3ddf72ef1e4b8d606b88985))
+
 ## [2.7.2](https://github.com/newrelic/nr-labs-pathpoint/compare/v2.7.1...v2.7.2) (2026-10-06)
 
 
